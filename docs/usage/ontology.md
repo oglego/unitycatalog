@@ -116,10 +116,14 @@ The endpoint offers five tools:
 | Tool | What it does |
 |---|---|
 | `ontology_search` | Finds pages and snippets by keyword, for the caller |
-| `ontology_get_asset_info` | Reads a Unity Catalog asset: a table with its columns, or a catalog or schema with its children, tags and domains. It also returns a page's full body and links |
+| `ontology_get_asset_info` | Reads a Unity Catalog asset: a table or view with its columns (plus the definition for metric views), or a catalog or schema with its children, tags and domains. It also returns a page's full body and links |
 | `ontology_create_page` | Saves a draft page for a curator to review. It never publishes |
 | `ontology_submit_feedback` | Records which results helped. The server logs it and stores nothing |
 | `ontology_list_domains` | Lists the domains the caller can see |
+
+Reading a metric view exposes its definition, which can name unreadable source tables and show
+filter logic. MCP responses omit a definition longer than 100,000 characters and set
+`view_definition_omitted`; the Tables API returns the full definition.
 
 A `tools/list` request returns each tool's parameters. The tool descriptions ask agents to prefer published pages when sources disagree, to cite what they use, and to send feedback once.
 

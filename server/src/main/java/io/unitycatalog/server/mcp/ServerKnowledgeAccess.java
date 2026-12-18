@@ -21,6 +21,7 @@ import io.unitycatalog.server.model.SecurableType;
 import io.unitycatalog.server.model.Snippet;
 import io.unitycatalog.server.model.SnippetAssetLink;
 import io.unitycatalog.server.model.SnippetAssetType;
+import io.unitycatalog.server.model.TableType;
 import io.unitycatalog.server.persist.DomainRepository;
 import io.unitycatalog.server.persist.Repositories;
 import io.unitycatalog.server.persist.dao.PageDAO;
@@ -521,6 +522,7 @@ public final class ServerKnowledgeAccess extends AuthorizedService implements Kn
                       column ->
                           new Column(column.getName(), column.getTypeText(), column.getComment()))
                   .toList();
+      boolean isMetricView = table.getTableType() == TableType.METRIC_VIEW;
       return new AssetDetail(
           name,
           table.getTableType() == null ? null : table.getTableType().getValue(),
@@ -529,7 +531,8 @@ public final class ServerKnowledgeAccess extends AuthorizedService implements Kn
           tags,
           domains,
           null,
-          null);
+          null,
+          isMetricView ? table.getViewDefinition() : null);
     }
     ChildWindow window = new ChildWindow(offset, size);
     String comment;
@@ -588,7 +591,8 @@ public final class ServerKnowledgeAccess extends AuthorizedService implements Kn
         tags,
         domains,
         window.children,
-        window.hasMore && next <= Integer.MAX_VALUE ? (int) next : null);
+        window.hasMore && next <= Integer.MAX_VALUE ? (int) next : null,
+        null);
   }
 
   /** A page in the readable child sequence, with one extra readable child to detect a successor. */

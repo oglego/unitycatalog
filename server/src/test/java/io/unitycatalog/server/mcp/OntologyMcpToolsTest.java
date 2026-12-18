@@ -10,6 +10,9 @@ import io.unitycatalog.client.model.CreateCatalog;
 import io.unitycatalog.client.model.CreateSchema;
 import io.unitycatalog.client.model.CreateTable;
 import io.unitycatalog.client.model.DataSourceFormat;
+import io.unitycatalog.client.model.Dependency;
+import io.unitycatalog.client.model.DependencyList;
+import io.unitycatalog.client.model.TableDependency;
 import io.unitycatalog.client.model.TableType;
 import io.unitycatalog.server.base.BaseServerTest;
 import io.unitycatalog.server.sdk.catalog.SdkCatalogOperations;
@@ -111,6 +114,88 @@ public class OntologyMcpToolsTest extends BaseServerTest {
     input.putArray("citations");
     input.putArray("feedback");
     assertThat(call("ontology_submit_feedback", input).path("accepted").asBoolean()).isTrue();
+  }
+
+  @Test
+  public void metricViewAssetInfoIncludesDefinition() throws Exception {
+    String catalog = "metricdefcat";
+    String source = catalog + ".examples.source_table";
+    String metricView = catalog + ".examples.orders_metric_view";
+    String sqlView = catalog + ".examples.orders_sql_view";
+    String definition =
+        String.join(
+            "\n",
+            "version: 1.1",
+            "",
+            "source: " + source,
+            "",
+            "fields:",
+            "  - name: Order month",
+            "    expr: '`Order Month`'",
+            "",
+            "measures:",
+            "  - name: Latest order month",
+            "    expr: MAX(`Order month`)");
+
+    var api = TestUtils.createApiClient(serverConfig);
+    new SdkCatalogOperations(api).createCatalog(new CreateCatalog().name(catalog));
+    new SdkSchemaOperations(api)
+        .createSchema(new CreateSchema().catalogName(catalog).name("examples"));
+    var tables = new SdkTableOperations(api);
+    tables.createTable(
+        new CreateTable()
+            .name("source_table")
+            .catalogName(catalog)
+            .schemaName("examples")
+            .columns(List.of(dateColumn("Order Month", 0)))
+            .tableType(TableType.EXTERNAL)
+            .dataSourceFormat(DataSourceFormat.DELTA)
+            .storageLocation(Files.createTempDirectory(testDirectoryRoot, "source").toString()));
+    var dependencies = new DependencyList();
+    dependencies.setDependencies(
+        List.of(new Dependency().table(new TableDependency().tableFullName(source))));
+    tables.createTable(
+        new CreateTable()
+            .name("orders_metric_view")
+            .catalogName(catalog)
+            .schemaName("examples")
+            .tableType(TableType.METRIC_VIEW)
+            .columns(List.of(dateColumn("Order month", 0), dateColumn("Latest order month", 1)))
+            .viewDefinition(definition)
+            .viewDependencies(dependencies));
+    tables.createTable(
+        new CreateTable()
+            .name("orders_sql_view")
+            .catalogName(catalog)
+            .schemaName("examples")
+            .tableType(TableType.VIEW)
+            .columns(List.of(dateColumn("Order Month", 0)))
+            .viewDefinition("SELECT * FROM " + source)
+            .viewDependencies(dependencies));
+
+    var metricViewInfo =
+        call(
+            "ontology_get_asset_info",
+            JSON.createObjectNode().put("asset_type", "table").put("asset_id", metricView));
+    assertThat(metricViewInfo.path("table_type").asText()).isEqualTo("METRIC_VIEW");
+    assertThat(metricViewInfo.path("view_definition").asText()).isEqualTo(definition);
+
+    var regularView =
+        call(
+            "ontology_get_asset_info",
+            JSON.createObjectNode().put("asset_type", "table").put("asset_id", sqlView));
+    assertThat(regularView.path("table_type").asText()).isEqualTo("VIEW");
+    assertThat(regularView.has("view_definition")).isFalse();
+  }
+
+  private static ColumnInfo dateColumn(String name, int position) {
+    return new ColumnInfo()
+        .name(name)
+        .typeText("DATE")
+        .typeName(ColumnTypeName.DATE)
+        .typeJson("{\"name\":\"" + name + "\",\"type\":\"date\",\"nullable\":true,\"metadata\":{}}")
+        .position(position)
+        .nullable(true);
   }
 
   @Test

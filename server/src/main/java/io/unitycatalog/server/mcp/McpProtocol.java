@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 final class McpProtocol {
   private static final Logger LOGGER = LoggerFactory.getLogger(McpProtocol.class);
   private static final int MAX_NUMERIC_ID_DIGITS = 1000;
+  static final int MAX_VIEW_DEFINITION_LENGTH = 100_000;
   private final OntologyTools tools = new OntologyTools();
   private final KnowledgeAccess access;
   private final String version;
@@ -223,6 +224,7 @@ final class McpProtocol {
         put(row, "comment", column.comment());
       }
     }
+    putViewDefinition(result, asset.viewDefinition());
     ArrayNode tags = result.putArray("tags");
     for (var tag : asset.tags()) {
       ObjectNode row = tags.addObject();
@@ -364,6 +366,15 @@ final class McpProtocol {
 
   private static String text(JsonNode node, String field) {
     return node.has(field) ? node.path(field).asText() : null;
+  }
+
+  /** Omits an oversized definition, since a partial one can mislead. */
+  private static void putViewDefinition(ObjectNode node, String definition) {
+    if (definition != null && definition.length() > MAX_VIEW_DEFINITION_LENGTH) {
+      node.put("view_definition_omitted", true);
+      return;
+    }
+    put(node, "view_definition", definition);
   }
 
   private static void put(ObjectNode node, String key, String value) {

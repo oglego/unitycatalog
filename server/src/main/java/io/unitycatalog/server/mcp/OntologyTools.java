@@ -133,11 +133,15 @@ final class OntologyTools {
               + " cite sources. Prefer published pages when sources disagree. Call"
               + " ontology_submit_feedback once after using results.";
       case "ontology_get_asset_info" ->
-          "Returns a permission-checked page with full body and links, a table with columns, "
-              + "or a catalog or schema with paged children, tags and domains. Pages may be "
-              + "drafts; cite sources and prefer published pages when sources disagree. Child "
-              + "page offsets are capped at 10000; truncated is true when a continuation would "
-              + "exceed the cap. Call ontology_submit_feedback once after using results.";
+          "Returns a permission-checked page with full body and links, a table or view with "
+              + "its columns (plus the definition for metric views), or a catalog or schema with "
+              + "paged children, tags and domains. For a metric view, query the view itself "
+              + "rather than rebuilding its formulas from the source: wrap each measure in "
+              + "MEASURE(`name`) and group by the dimensions you need. An oversized definition "
+              + "is left out and flagged with view_definition_omitted. Pages may be drafts; cite "
+              + "sources and prefer published pages when sources disagree. Child page offsets are "
+              + "capped at 10000; truncated is true when a continuation would exceed the cap. "
+              + "Call ontology_submit_feedback once after using results.";
       case "ontology_create_page" ->
           "Returns name, display_name, state, domain and asset_link_errors for a caller-owned "
               + "draft with optional links; it runs as the caller and never publishes the page.";

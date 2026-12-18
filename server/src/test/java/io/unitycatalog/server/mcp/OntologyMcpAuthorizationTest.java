@@ -6,9 +6,16 @@ import static org.assertj.core.api.Assertions.fail;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.unitycatalog.client.api.TablesApi;
+import io.unitycatalog.client.model.ColumnInfo;
+import io.unitycatalog.client.model.ColumnTypeName;
 import io.unitycatalog.client.model.CreateCatalog;
 import io.unitycatalog.client.model.CreateSchema;
+import io.unitycatalog.client.model.CreateTable;
+import io.unitycatalog.client.model.Dependency;
+import io.unitycatalog.client.model.DependencyList;
 import io.unitycatalog.client.model.SecurableType;
+import io.unitycatalog.client.model.TableDependency;
+import io.unitycatalog.client.model.TableType;
 import io.unitycatalog.server.persist.model.Privileges;
 import io.unitycatalog.server.sdk.access.SdkAccessControlBaseCRUDTest;
 import io.unitycatalog.server.sdk.catalog.SdkCatalogOperations;
@@ -20,6 +27,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.UUID;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -32,6 +40,12 @@ import org.junit.jupiter.api.Test;
 public class OntologyMcpAuthorizationTest extends SdkAccessControlBaseCRUDTest {
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final String API = "/api/2.1/unity-catalog";
+  private static final String METRIC_VIEW_DEFINITION =
+      "version: \"0.1\"\n"
+          + "source: privatecat.sales.orders\n"
+          + "measures:\n"
+          + "  - name: order_count\n"
+          + "    expr: count(*)";
   private final HttpClient http = HttpClient.newHttpClient();
 
   private HttpResponse<String> post(String token, String path, String body) throws Exception {
@@ -51,6 +65,35 @@ public class OntologyMcpAuthorizationTest extends SdkAccessControlBaseCRUDTest {
     var response = post(token, "/mcp/ontology", request.toString());
     assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
     return JSON.readTree(response.body()).path("result");
+  }
+
+  private static void createOrderMetrics(TablesApi tables) throws Exception {
+    var metricViewDependencies = new DependencyList();
+    metricViewDependencies.setDependencies(
+        List.of(
+            new Dependency()
+                .table(new TableDependency().tableFullName("privatecat.sales.orders"))));
+    tables.createTable(
+        new CreateTable()
+            .name("order_metrics")
+            .catalogName("privatecat")
+            .schemaName("sales")
+            .tableType(TableType.METRIC_VIEW)
+            .columns(
+                List.of(
+                    new ColumnInfo()
+                        .name("order_count")
+                        .typeText("BIGINT")
+                        .typeName(ColumnTypeName.LONG)
+                        .typeJson(
+                            "{\"name\":\"order_count\",\"type\":\"long\","
+                                + "\"nullable\":true,\"metadata\":{"
+                                + "\"metric_view.type\":\"measure\","
+                                + "\"metric_view.expr\":\"count(*)\"}}")
+                        .position(0)
+                        .nullable(true)))
+            .viewDefinition(METRIC_VIEW_DEFINITION)
+            .viewDependencies(metricViewDependencies));
   }
 
   private static String errorText(JsonNode result) {
@@ -366,6 +409,60 @@ public class OntologyMcpAuthorizationTest extends SdkAccessControlBaseCRUDTest {
       appender.stop();
     }
     assertThat(post(null, "/mcp/ontology", "{}").statusCode()).isEqualTo(401);
+  }
+
+  @Test
+  public void metricViewDefinitionFollowsMetadataReadAccess() throws Exception {
+    createTestUser(REGULAR_1);
+    createTestUser(REGULAR_2);
+    String selector = createTestJwtToken(REGULAR_1);
+    String browser = createTestJwtToken(REGULAR_2);
+    var api = TestUtils.createApiClient(adminConfig);
+    new SdkCatalogOperations(api).createCatalog(new CreateCatalog().name("privatecat"));
+    new SdkSchemaOperations(api)
+        .createSchema(new CreateSchema().catalogName("privatecat").name("sales"));
+    createExternalTable(
+        new TablesApi(api),
+        "privatecat",
+        "sales",
+        "orders",
+        Files.createTempDirectory(testDirectoryRoot, "orders").toString());
+    createOrderMetrics(new TablesApi(api));
+    grantPermissions(REGULAR_1, SecurableType.CATALOG, "privatecat", Privileges.USE_CATALOG);
+    grantPermissions(REGULAR_1, SecurableType.SCHEMA, "privatecat.sales", Privileges.USE_SCHEMA);
+    grantPermissions(
+        REGULAR_1, SecurableType.TABLE, "privatecat.sales.order_metrics", Privileges.SELECT);
+    grantPermissions(REGULAR_2, SecurableType.CATALOG, "privatecat", Privileges.BROWSE);
+
+    var source =
+        JSON.createObjectNode()
+            .put("asset_type", "table")
+            .put("asset_id", "privatecat.sales.orders");
+    var metricView =
+        JSON.createObjectNode()
+            .put("asset_type", "table")
+            .put("asset_id", "privatecat.sales.order_metrics");
+
+    // SELECT on the metric view alone shows its definition, which names the unreadable source.
+    assertThat(call(selector, "ontology_get_asset_info", source).path("isError").asBoolean())
+        .isTrue();
+    assertThat(
+            call(selector, "ontology_get_asset_info", metricView)
+                .path("structuredContent")
+                .path("view_definition")
+                .asText())
+        .isEqualTo(METRIC_VIEW_DEFINITION);
+
+    // BROWSE permits redacted discovery through REST, but no asset info through MCP.
+    var browsed =
+        new TablesApi(TestUtils.createApiClient(createTestUserServerConfig(REGULAR_2)))
+            .getTable("privatecat.sales.order_metrics", true, false, /* includeBrowse= */ true);
+    assertThat(browsed.getBrowseOnly()).isTrue();
+    assertThat(browsed.getViewDefinition()).isNull();
+    var denied = call(browser, "ontology_get_asset_info", metricView);
+    assertThat(denied.path("isError").asBoolean()).isTrue();
+    assertThat(errorText(denied))
+        .isEqualTo("Not found or not readable: table privatecat.sales.order_metrics");
   }
 
   @Test

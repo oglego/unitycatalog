@@ -62,7 +62,8 @@ interface KnowledgeAccess {
       List<Tag> tags,
       List<String> domains,
       List<Child> children,
-      Integer nextPageOffset) {}
+      Integer nextPageOffset,
+      String viewDefinition) {}
 
   record CreateLink(String assetType, String assetId, String category) {}
 

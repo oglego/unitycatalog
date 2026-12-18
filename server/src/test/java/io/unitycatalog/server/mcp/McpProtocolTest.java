@@ -109,6 +109,35 @@ class McpProtocolTest {
   }
 
   @Test
+  void assetViewDefinitionIsSerializedOnlyWhenPresent() throws Exception {
+    var withoutDefinition =
+        call("ontology_get_asset_info", "{\"asset_type\":\"table\",\"asset_id\":\"c.s.t\"}");
+    assertThat(withoutDefinition.has("view_definition")).isFalse();
+
+    fake.viewDefinition = "version: 1.1\nsource: c.s.base";
+    var withDefinition =
+        call("ontology_get_asset_info", "{\"asset_type\":\"table\",\"asset_id\":\"c.s.mv\"}");
+    assertThat(withDefinition.path("view_definition").asText())
+        .isEqualTo("version: 1.1\nsource: c.s.base");
+  }
+
+  @Test
+  void oversizedViewDefinitionIsOmittedAndFlagged() throws Exception {
+    int max = McpProtocol.MAX_VIEW_DEFINITION_LENGTH;
+    String request = "{\"asset_type\":\"table\",\"asset_id\":\"c.s.mv\"}";
+
+    fake.viewDefinition = "a".repeat(max);
+    var atLimit = call("ontology_get_asset_info", request);
+    assertThat(atLimit.path("view_definition").asText()).isEqualTo(fake.viewDefinition);
+    assertThat(atLimit.has("view_definition_omitted")).isFalse();
+
+    fake.viewDefinition = "a".repeat(max + 1);
+    var overLimit = call("ontology_get_asset_info", request);
+    assertThat(overLimit.has("view_definition")).isFalse();
+    assertThat(overLimit.path("view_definition_omitted").asBoolean()).isTrue();
+  }
+
+  @Test
   void preservesAdapterOrderAndShapesDraftPage() throws Exception {
     fake.hits =
         List.of(
@@ -141,6 +170,7 @@ class McpProtocolTest {
     private RuntimeException failure;
     private FailureKind failureKind = FailureKind.INTERNAL;
     private Integer nextOffset;
+    private String viewDefinition;
     private List<SearchHit> hits;
 
     @Override
@@ -212,7 +242,8 @@ class McpProtocolTest {
           List.of(new Tag("finance", "yes")),
           List.of("domains/f"),
           null,
-          nextOffset);
+          nextOffset,
+          viewDefinition);
     }
 
     @Override
